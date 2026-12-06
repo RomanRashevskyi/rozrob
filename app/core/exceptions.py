@@ -28,3 +28,15 @@ class BusinessRuleError(AppError):
     status_code = 422
     title = "Business Rule Violation"
     problem_type = "business-rule-violation"
+
+
+class PayloadTooLargeError(AppError):
+    status_code = 413
+    title = "Payload Too Large"
+    problem_type = "payload-too-large"
+
+
+class UnsupportedMediaTypeError(AppError):
+    status_code = 415
+    title = "Unsupported Media Type"
+    problem_type = "unsupported-media-type"

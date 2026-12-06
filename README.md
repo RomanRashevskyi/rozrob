@@ -136,3 +136,52 @@ python -m scripts.seed
 Увімкніть `DB_ECHO=true` у `.env`, перезапустіть сервер і викличте `GET /courses` та
 `GET /courses/{id}`: у лозі кількість SQL-запитів не залежить від кількості курсів чи уроків
 (список — COUNT + один SELECT із JOIN викладача; деталі — SELECT із JOIN + один `IN`-запит уроків).
+
+<!-- stage-3 -->
+
+## Етап 3: Swagger, тести, файли
+
+### Swagger / OpenAPI
+
+<http://localhost:8000/docs> (Swagger UI), <http://localhost:8000/redoc>, <http://localhost:8000/openapi.json>.
+Теги мають описи, схеми запитів — приклади (`Example Value`), помилки задокументовані
+як `ProblemDetails` (RFC 7807), `operationId` — стабільні (`create_course`, `upload_lesson_material`).
+
+### Матеріали уроків (PDF / MP4)
+
+| Метод | Шлях | Опис |
+|-------|------|------|
+| POST | `/lessons/{id}/material` | Завантажити файл (`multipart/form-data`, поле `file`); новий замінює старий |
+| GET | `/lessons/{id}/material` | Отримати файл (`Content-Type` за типом; Range-запити для відео) |
+| DELETE | `/lessons/{id}/material` | Видалити файл |
+
+Правила валідації:
+
+- дозволені типи: `application/pdf`, `video/mp4` → інакше **415**;
+- вміст має відповідати типу (сигнатури `%PDF-` / `ftyp`), а не лише заголовку → інакше **415**;
+- розмір ≤ `MAX_UPLOAD_SIZE_MB` (за замовчуванням 50) → інакше **413**;
+- порожній файл → **422**;
+- ім'я файлу на диску генерується сервером (`uploads/lessons/<id>/<uuid>.ext`), ім'я від клієнта ігнорується;
+- файли видаляються разом з уроком/курсом і при заміні.
+
+Нові змінні `.env`: `UPLOAD_DIR` (за замовчуванням `uploads`), `MAX_UPLOAD_SIZE_MB`,
+необов'язково `TEST_DATABASE_URL`. Папка `uploads/` додана в `.gitignore`.
+
+### Тести
+
+```bash
+pip install -r requirements.txt
+docker compose up -d db
+pytest -v
+```
+
+Тести використовують **окрему БД** `<основна>_test` (наприклад, `olp_test`): вона створюється
+автоматично, схема будується з моделей, а між тестами таблиці очищаються. Ім'я тестової БД мусить
+закінчуватись на `_test` — інакше тести не запустяться (захист основної БД). Файли пишуться у тимчасову
+папку pytest. Покриття: health, формат RFC 7807, CRUD курсів/уроків/записів, пагінація, фільтри,
+сортування, завантаження/віддача/видалення файлів та їх валідація.
+
+```bash
+pytest tests/test_materials.py -v        # лише файли
+pytest -k enrollment                     # за ключовим словом
+```

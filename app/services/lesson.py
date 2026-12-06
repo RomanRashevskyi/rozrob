@@ -1,5 +1,7 @@
 from collections.abc import Sequence
+from pathlib import Path
 
+from fastapi import UploadFile
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,15 +11,17 @@ from app.repositories.course import CourseRepository
 from app.repositories.lesson import LessonRepository
 from app.schemas.lesson import LessonCreate, LessonUpdate
 from app.services.base import BaseService
+from app.services.storage import FileStorage
 
 
 class LessonService(BaseService[Lesson]):
     entity_name = "Lesson"
     repo: LessonRepository
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, storage: FileStorage | None = None) -> None:
         super().__init__(session, LessonRepository(session))
         self.courses = CourseRepository(session)
+        self.storage = storage or FileStorage()
 
     async def _ensure_course_exists(self, course_id: int) -> None:
         if await self.courses.get(course_id) is None:
@@ -84,5 +88,45 @@ class LessonService(BaseService[Lesson]):
 
     async def delete(self, lesson_id: int) -> None:
         lesson = await self.get_or_404(lesson_id)
+        material = lesson.material_url
         await self.repo.delete(lesson)
         await self.commit()
+        if material:
+            await self.storage.delete(material)
+
+    # --- матеріали уроку (PDF / MP4) ---
+
+    async def upload_material(self, lesson_id: int, file: UploadFile) -> Lesson:
+        lesson = await self.get_or_404(lesson_id)
+        old_path = lesson.material_url
+
+        new_path = await self.storage.save_lesson_material(lesson_id, file)
+        lesson.material_url = new_path
+        try:
+            await self.commit()
+        except Exception:
+            await self.session.rollback()
+            await self.storage.delete(new_path)  # не залишаємо «осиротілий» файл
+            raise
+
+        if old_path:
+            await self.storage.delete(old_path)
+        return lesson
+
+    async def get_material(self, lesson_id: int) -> tuple[Path, str]:
+        lesson = await self.get_or_404(lesson_id)
+        if not lesson.material_url:
+            raise NotFoundError(f"Lesson with id={lesson_id} has no material")
+        path = self.storage.resolve(lesson.material_url)
+        if not path.is_file():
+            raise NotFoundError("Material file is missing on the server")
+        return path, self.storage.media_type_for(path)
+
+    async def delete_material(self, lesson_id: int) -> None:
+        lesson = await self.get_or_404(lesson_id)
+        old_path = lesson.material_url
+        if not old_path:
+            raise NotFoundError(f"Lesson with id={lesson_id} has no material")
+        lesson.material_url = None
+        await self.commit()
+        await self.storage.delete(old_path)

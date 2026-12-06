@@ -17,3 +17,18 @@ UNPROCESSABLE = {
         "description": "Помилка валідації або порушення бізнес-правила (application/problem+json)",
     }
 }
+PAYLOAD_TOO_LARGE = {
+    413: {
+        "model": ProblemDetails,
+        "description": "Файл перевищує MAX_UPLOAD_SIZE_MB (application/problem+json)",
+    }
+}
+UNSUPPORTED_MEDIA = {
+    415: {
+        "model": ProblemDetails,
+        "description": (
+            "Дозволені лише application/pdf та video/mp4; вміст файлу має відповідати "
+            "заявленому типу (application/problem+json)"
+        ),
+    }
+}

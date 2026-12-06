@@ -1,9 +1,16 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Query, Response, status
+from fastapi import APIRouter, File, Path, Query, Response, UploadFile, status
+from fastapi.responses import FileResponse
 
 from app.api.deps import LessonServiceDep, PaginationDep
-from app.api.responses import CONFLICT, NOT_FOUND, UNPROCESSABLE
+from app.api.responses import (
+    CONFLICT,
+    NOT_FOUND,
+    PAYLOAD_TOO_LARGE,
+    UNPROCESSABLE,
+    UNSUPPORTED_MEDIA,
+)
 from app.schemas.common import Page
 from app.schemas.lesson import LessonCreate, LessonRead, LessonUpdate
 from app.schemas.query import LessonSortField, SortOrder
@@ -45,6 +52,7 @@ async def list_lessons(
     ),
     order: Annotated[SortOrder, Query(description="Напрямок сортування")] = SortOrder.ASC,
 ):
+    """За замовчуванням уроки впорядковані за `order_index` (порядок проходження курсу)."""
     rows, total = await service.list_for_course(
         course_id,
         search=search,
@@ -78,7 +86,7 @@ async def get_lesson(lesson_id: LessonIdPath, service: LessonServiceDep):
     responses={**NOT_FOUND, **CONFLICT, **UNPROCESSABLE},
 )
 async def update_lesson(lesson_id: LessonIdPath, data: LessonUpdate, service: LessonServiceDep):
-    """Оновлює лише передані поля. Файли матеріалів додаються окремим ендпоінтом (Етап 3)."""
+    """Оновлює лише передані поля. Файли матеріалів завантажуються окремим ендпоінтом."""
     return await service.update(lesson_id, data)
 
 
@@ -90,5 +98,65 @@ async def update_lesson(lesson_id: LessonIdPath, data: LessonUpdate, service: Le
     responses=NOT_FOUND,
 )
 async def delete_lesson(lesson_id: LessonIdPath, service: LessonServiceDep) -> Response:
+    """Разом з уроком видаляється й завантажений файл."""
     await service.delete(lesson_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- матеріали уроку ---
+
+
+@router.post(
+    "/lessons/{lesson_id}/material",
+    response_model=LessonRead,
+    summary="Завантажити матеріал уроку (PDF або MP4)",
+    responses={**NOT_FOUND, **PAYLOAD_TOO_LARGE, **UNSUPPORTED_MEDIA, **UNPROCESSABLE},
+)
+async def upload_lesson_material(
+    lesson_id: LessonIdPath,
+    service: LessonServiceDep,
+    file: Annotated[UploadFile, File(description="Файл `application/pdf` або `video/mp4`")],
+):
+    """Приймає `multipart/form-data` з полем `file`.
+
+    Перевіряється: **тип** (`application/pdf`, `video/mp4`), **сигнатура файлу**
+    (вміст має відповідати заявленому типу) та **розмір** (`MAX_UPLOAD_SIZE_MB`,
+    за замовчуванням 50 МБ). Ім'я файлу на диску генерується сервером.
+    Новий файл замінює попередній.
+    """
+    return await service.upload_material(lesson_id, file)
+
+
+@router.get(
+    "/lessons/{lesson_id}/material",
+    response_class=FileResponse,
+    summary="Отримати матеріал уроку",
+    responses={
+        200: {
+            "description": "Файл матеріалу (підтримуються Range-запити для відео)",
+            "content": {"application/pdf": {}, "video/mp4": {}},
+        },
+        **NOT_FOUND,
+    },
+)
+async def download_lesson_material(lesson_id: LessonIdPath, service: LessonServiceDep):
+    """Віддає файл із коректним `Content-Type`. Шлях береться лише з БД, не від клієнта."""
+    path, media_type = await service.get_material(lesson_id)
+    return FileResponse(
+        path,
+        media_type=media_type,
+        filename=f"lesson-{lesson_id}{path.suffix}",
+        content_disposition_type="inline",
+    )
+
+
+@router.delete(
+    "/lessons/{lesson_id}/material",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="Видалити матеріал уроку",
+    responses=NOT_FOUND,
+)
+async def delete_lesson_material(lesson_id: LessonIdPath, service: LessonServiceDep) -> Response:
+    await service.delete_material(lesson_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

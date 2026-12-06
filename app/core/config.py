@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,14 @@ class Settings(BaseSettings):
 
     database_url: str
     db_echo: bool = False
+    test_database_url: str | None = None
+
+    upload_dir: str = "uploads"
+    max_upload_size_mb: int = Field(default=50, ge=1, le=500)
+
+    @property
+    def max_upload_size_bytes(self) -> int:
+        return self.max_upload_size_mb * 1024 * 1024
 
 
 @lru_cache

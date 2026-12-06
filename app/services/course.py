@@ -6,18 +6,22 @@ from app.core.exceptions import BusinessRuleError, NotFoundError
 from app.models.course import Course
 from app.models.enums import UserRole
 from app.repositories.course import CourseRepository
+from app.repositories.lesson import LessonRepository
 from app.repositories.user import UserRepository
 from app.schemas.course import CourseCreate, CourseUpdate
 from app.services.base import BaseService
+from app.services.storage import FileStorage
 
 
 class CourseService(BaseService[Course]):
     entity_name = "Course"
     repo: CourseRepository
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, storage: FileStorage | None = None) -> None:
         super().__init__(session, CourseRepository(session))
         self.users = UserRepository(session)
+        self.lessons = LessonRepository(session)
+        self.storage = storage or FileStorage()
 
     async def get_detail(self, course_id: int) -> Course:
         course = await self.repo.get_detail(course_id)
@@ -68,5 +72,8 @@ class CourseService(BaseService[Course]):
 
     async def delete(self, course_id: int) -> None:
         course = await self.get_or_404(course_id)
+        material_paths = await self.lessons.material_paths(course_id)
         await self.repo.delete(course)
         await self.commit()
+        for path in material_paths:  # файли видаляємо лише після успішного commit
+            await self.storage.delete(path)

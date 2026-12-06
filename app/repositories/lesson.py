@@ -21,6 +21,14 @@ class LessonRepository(BaseRepository[Lesson]):
         )
         return await self.session.scalar(stmt) or 0
 
+    async def material_paths(self, course_id: int) -> Sequence[str]:
+        """Шляхи до файлів усіх уроків курсу (щоб прибрати їх з диска разом із курсом)."""
+        stmt = select(Lesson.material_url).where(
+            Lesson.course_id == course_id, Lesson.material_url.is_not(None)
+        )
+        result = await self.session.execute(stmt)
+        return result.scalars().all()
+
     async def search(
         self,
         *,
