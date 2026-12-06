@@ -30,9 +30,7 @@ class User(Base):
     )
     oauth_provider: Mapped[str | None] = mapped_column(String(50))
     oauth_id: Mapped[str | None] = mapped_column(String(255))
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     courses: Mapped[list[Course]] = relationship(back_populates="teacher")
     enrollments: Mapped[list[Enrollment]] = relationship(back_populates="student")

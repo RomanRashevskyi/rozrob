@@ -28,9 +28,7 @@ class Lesson(Base):
     order_index: Mapped[int] = mapped_column(default=0)
     material_url: Mapped[str | None] = mapped_column(String(500))  # шлях до відео/PDF
     external_video_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     course: Mapped[Course] = relationship(back_populates="lessons")
     quizzes: Mapped[list[Quiz]] = relationship(

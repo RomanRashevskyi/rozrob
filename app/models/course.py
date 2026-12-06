@@ -22,9 +22,7 @@ class Course(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     is_published: Mapped[bool] = mapped_column(Boolean, server_default=false())
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     teacher: Mapped[User] = relationship(back_populates="courses")
     lessons: Mapped[list[Lesson]] = relationship(

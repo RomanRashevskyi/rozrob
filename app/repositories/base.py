@@ -1,8 +1,9 @@
 from collections.abc import Sequence
-from typing import Generic, TypeVar
+from typing import Any, ClassVar, Generic, TypeVar
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import Select
 
 from app.db.base import Base
 
@@ -13,6 +14,9 @@ class BaseRepository(Generic[ModelT]):
     """Узагальнений доступ до даних. Бізнес-логіки та commit тут немає."""
 
     model: type[ModelT]
+    # Білий список полів сортування: ім'я з API -> колонка моделі.
+    # Значення з query-параметрів ніколи не потрапляють у SQL напряму.
+    sortable_columns: ClassVar[dict[str, Any]] = {}
 
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -34,3 +38,29 @@ class BaseRepository(Generic[ModelT]):
     async def delete(self, obj: ModelT) -> None:
         await self.session.delete(obj)
         await self.session.flush()
+
+    async def paginate(
+        self,
+        stmt: Select[Any],
+        conditions: Sequence[ColumnElement[bool]],
+        *,
+        sort_by: str,
+        descending: bool,
+        limit: int,
+        offset: int,
+    ) -> tuple[Sequence[ModelT], int]:
+        """Фільтрація + сортування + LIMIT/OFFSET і загальний COUNT (2 запити)."""
+        count_stmt = select(func.count()).select_from(self.model).where(*conditions)
+        total = await self.session.scalar(count_stmt) or 0
+
+        column = self.sortable_columns.get(sort_by, self.model.id)
+        direction = column.desc() if descending else column.asc()
+        # другий ключ (id) робить порядок детермінованим, а пагінацію — стабільною
+        stmt = (
+            stmt.where(*conditions)
+            .order_by(direction, self.model.id.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+        result = await self.session.execute(stmt)
+        return result.scalars().all(), total

@@ -77,3 +77,62 @@ ruff format .
 | `DEBUG` | Режим налагодження |
 | `DB_ECHO` | Логування SQL |
 | `POSTGRES_*` | Параметри контейнера БД |
+
+<!-- stage-2 -->
+
+## API (Етап 2)
+
+Swagger UI: <http://localhost:8000/docs>. Схема БД не змінювалась — нова міграція не потрібна.
+
+### Тестові дані
+
+```bash
+python -m scripts.seed
+```
+
+Створює admin (id=1), teacher (id=2) та двох студентів (id=3, id=4) на порожній БД.
+Реєстрація та логін з'являться на Етапі 5.
+
+### Ендпоінти
+
+| Метод | Шлях | Опис |
+|-------|------|------|
+| POST | `/courses` | Створити курс (`teacher_id` — роль teacher/admin) |
+| GET | `/courses` | Список: `limit`, `offset`, `search`, `teacher_id`, `is_published`, `sort_by`, `order` |
+| GET | `/courses/{id}` | Курс + викладач + уроки (без N+1) |
+| PATCH | `/courses/{id}` | Часткове оновлення |
+| DELETE | `/courses/{id}` | Видалення (каскад) |
+| POST | `/courses/{id}/lessons` | Додати урок (`order_index` опційний) |
+| GET | `/courses/{id}/lessons` | Список уроків: `limit`, `offset`, `search`, `sort_by`, `order` |
+| GET / PATCH / DELETE | `/lessons/{id}` | Робота з одним уроком |
+| POST | `/enrollments` | Записати студента на опублікований курс |
+| GET | `/enrollments` | Список: `limit`, `offset`, `student_id`, `course_id`, `sort_by`, `order` |
+| GET / DELETE | `/enrollments/{id}` | Запис / скасування запису |
+
+### Пагінація, фільтрація, сортування
+
+Списки повертають `{"items": [...], "total": N, "limit": 20, "offset": 0, "has_more": false}`.
+`limit` — 1…100 (за замовчуванням 20), `offset` ≥ 0. Поля сортування обмежені білим списком
+(`sort_by`), напрямок — `order=asc|desc`.
+
+### Формат помилок (RFC 7807)
+
+Усі помилки мають `Content-Type: application/problem+json`:
+
+```json
+{
+  "type": "urn:olp:problem:not-found",
+  "title": "Resource Not Found",
+  "status": 404,
+  "detail": "Course with id=999 not found",
+  "instance": "/courses/999"
+}
+```
+
+Помилки валідації (422) додатково містять масив `errors` з полями `field`, `message`, `code`.
+
+### Перевірка відсутності N+1
+
+Увімкніть `DB_ECHO=true` у `.env`, перезапустіть сервер і викличте `GET /courses` та
+`GET /courses/{id}`: у лозі кількість SQL-запитів не залежить від кількості курсів чи уроків
+(список — COUNT + один SELECT із JOIN викладача; деталі — SELECT із JOIN + один `IN`-запит уроків).
