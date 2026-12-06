@@ -30,6 +30,11 @@ async def create_lesson(
     return response.json()
 
 
+async def enroll(client: AsyncClient, student_id: int, course_id: int):
+    payload = {"student_id": student_id, "course_id": course_id}
+    return await client.post("/enrollments", json=payload)
+
+
 def assert_problem(response, status_code: int, problem_type: str | None = None) -> dict:
     """Перевіряє, що відповідь відповідає RFC 7807."""
     assert response.status_code == status_code, response.text

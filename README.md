@@ -185,3 +185,86 @@ pytest -v
 pytest tests/test_materials.py -v        # лише файли
 pytest -k enrollment                     # за ключовим словом
 ```
+
+<!-- stage-4 -->
+
+## Етап 4: конфіги, фонові задачі, зовнішній API, індекси
+
+### Конфігурація dev / test / prod
+
+Клас налаштувань обирається за `ENVIRONMENT` (`dev` | `test` | `prod`). Джерела значень від
+нижчого пріоритету до вищого: значення за замовчуванням → `.env` → `.env.<environment>` →
+змінні середовища процесу. Файли `.env*` не потрапляють у git (дозволені лише `*.example`).
+
+| Параметр | dev | test | prod |
+|----------|-----|------|------|
+| `DEBUG` | true | false | **має бути false** |
+| `LOG_LEVEL` | DEBUG | WARNING | INFO |
+| Swagger UI (`DOCS_ENABLED`) | так | так | **вимкнено** |
+| `DB_ECHO` | за потреби | — | **має бути false** |
+| пароль БД | будь-який | будь-який | **не дефолтний** |
+
+Prod перевіряється при старті: небезпечна конфігурація (debug, SQL-echo, дефолтний пароль БД)
+не дозволяє застосунку запуститись. Приклад для prod — `.env.prod.example`.
+
+```bash
+ENVIRONMENT=prod uvicorn app.main:app   # з коректним .env.prod / змінними середовища
+```
+
+### Фонові задачі (`BackgroundTasks`)
+
+| Подія | Фонова задача |
+|-------|---------------|
+| `POST /lessons/{id}/material` | Сповіщення студентів курсу про новий матеріал (симуляція, запис у лог `app.tasks.notifications`) |
+| `PUT /lessons/{id}/external-video` | Завантаження метаданих відео через oEmbed → `lessons.external_video_metadata` (`pending` → `ready` / `failed`) |
+
+Задача виконується після відправлення відповіді, має власну сесію БД і не кидає винятків назовні.
+
+### Зовнішній REST API (oEmbed YouTube / Vimeo)
+
+| Метод | Шлях | Опис |
+|-------|------|------|
+| GET | `/external/video-metadata?url=` | Метадані відео; заголовок `X-Cache: HIT/MISS` |
+| PUT | `/lessons/{id}/external-video` | Прикріпити відео (**202 Accepted**, метадані у фоні) |
+| DELETE | `/lessons/{id}/external-video` | Відкріпити відео |
+
+`httpx`: тайм-аут (`OEMBED_TIMEOUT_SECONDS`), retry з експоненційною паузою лише для збоїв мережі,
+429 та 5xx (`OEMBED_MAX_RETRIES`), без редиректів; успішні відповіді кешуються в пам'яті
+(`OEMBED_CACHE_TTL_SECONDS`). Помилки: 404 — відео немає, 502 — збій провайдера, 504 — тайм-аут,
+422 — непідтримуване посилання. Дозволені лише хости YouTube/Vimeo, запит йде на фіксований
+ендпоінт провайдера (захист від SSRF).
+
+### Індекси та EXPLAIN ANALYZE
+
+Міграція `0002_add_indexes`:
+
+```bash
+alembic upgrade head
+alembic check            # моделі == схема БД
+docker compose exec db psql -U olp_user -d olp -c "\di"
+```
+
+Індекси: `courses (created_at, id)`, `courses (teacher_id, created_at, id)`, частковий
+`courses (created_at, id) WHERE is_published`, а також індекси для зовнішніх ключів
+`enrollments.course_id`, `progress.lesson_id`, `quizzes.lesson_id`,
+`quiz_submissions.quiz_id / student_id`. Поля, що вже ведучі в `UNIQUE`
+(`lessons.course_id`, `enrollments.student_id`, `progress.enrollment_id`), окремого індексу
+не потребують.
+
+Вимірювання до/після (окрема БД `<основна>_bench`, робочі дані не чіпаються):
+
+```bash
+python -m scripts.explain_demo            # ~100 тис. курсів, ~300 тис. записів
+python -m scripts.explain_demo --plans    # з повними планами виконання
+```
+
+Вручну для одного запиту:
+
+```bash
+docker compose exec db psql -U olp_user -d olp_bench -c \
+  "EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM courses ORDER BY created_at DESC, id DESC LIMIT 20"
+```
+
+Сортування списків тепер використовує однаковий напрямок для основного поля та `id`
+(`created_at DESC, id DESC`), тому B-tree індекс `(created_at, id)` читається без окремого
+кроку сортування.

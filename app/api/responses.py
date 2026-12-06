@@ -32,3 +32,17 @@ UNSUPPORTED_MEDIA = {
         ),
     }
 }
+BAD_GATEWAY = {
+    502: {
+        "model": ProblemDetails,
+        "description": (
+            "Зовнішній сервіс повернув помилку після всіх повторів (application/problem+json)"
+        ),
+    }
+}
+GATEWAY_TIMEOUT = {
+    504: {
+        "model": ProblemDetails,
+        "description": "Зовнішній сервіс не відповів вчасно (application/problem+json)",
+    }
+}

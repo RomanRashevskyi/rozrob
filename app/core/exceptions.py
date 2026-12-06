@@ -40,3 +40,17 @@ class UnsupportedMediaTypeError(AppError):
     status_code = 415
     title = "Unsupported Media Type"
     problem_type = "unsupported-media-type"
+
+
+class ExternalServiceError(AppError):
+    """Зовнішній сервіс недоступний або повернув некоректну відповідь."""
+
+    status_code = 502
+    title = "Bad Gateway"
+    problem_type = "external-service-error"
+
+
+class ExternalServiceTimeoutError(AppError):
+    status_code = 504
+    title = "Gateway Timeout"
+    problem_type = "external-service-timeout"

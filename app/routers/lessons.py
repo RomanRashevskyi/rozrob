@@ -1,9 +1,9 @@
 from typing import Annotated
 
-from fastapi import APIRouter, File, Path, Query, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, File, Path, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
 
-from app.api.deps import LessonServiceDep, PaginationDep
+from app.api.deps import LessonServiceDep, PaginationDep, SessionFactoryDep, VideoClientDep
 from app.api.responses import (
     CONFLICT,
     NOT_FOUND,
@@ -14,6 +14,9 @@ from app.api.responses import (
 from app.schemas.common import Page
 from app.schemas.lesson import LessonCreate, LessonRead, LessonUpdate
 from app.schemas.query import LessonSortField, SortOrder
+from app.schemas.video import ExternalVideoRequest
+from app.tasks.notifications import notify_new_material
+from app.tasks.video import fetch_and_store_video_metadata
 
 router = APIRouter(tags=["Lessons"])
 
@@ -115,6 +118,8 @@ async def delete_lesson(lesson_id: LessonIdPath, service: LessonServiceDep) -> R
 async def upload_lesson_material(
     lesson_id: LessonIdPath,
     service: LessonServiceDep,
+    background_tasks: BackgroundTasks,
+    session_factory: SessionFactoryDep,
     file: Annotated[UploadFile, File(description="Файл `application/pdf` або `video/mp4`")],
 ):
     """Приймає `multipart/form-data` з полем `file`.
@@ -123,8 +128,15 @@ async def upload_lesson_material(
     (вміст має відповідати заявленому типу) та **розмір** (`MAX_UPLOAD_SIZE_MB`,
     за замовчуванням 50 МБ). Ім'я файлу на диску генерується сервером.
     Новий файл замінює попередній.
+
+    Після відповіді у фоні (`BackgroundTasks`) студентам курсу надсилається
+    сповіщення про новий матеріал (поки що симуляція — запис у лог).
     """
-    return await service.upload_material(lesson_id, file)
+    lesson = await service.upload_material(lesson_id, file)
+    background_tasks.add_task(
+        notify_new_material, lesson_id=lesson_id, session_factory=session_factory
+    )
+    return lesson
 
 
 @router.get(
@@ -159,4 +171,48 @@ async def download_lesson_material(lesson_id: LessonIdPath, service: LessonServi
 )
 async def delete_lesson_material(lesson_id: LessonIdPath, service: LessonServiceDep) -> Response:
     await service.delete_material(lesson_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- зовнішнє відео (YouTube / Vimeo) ---
+
+
+@router.put(
+    "/lessons/{lesson_id}/external-video",
+    response_model=LessonRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Прикріпити зовнішнє відео (метадані — у фоні)",
+    responses={**NOT_FOUND, **UNPROCESSABLE},
+)
+async def attach_external_video(
+    lesson_id: LessonIdPath,
+    data: ExternalVideoRequest,
+    background_tasks: BackgroundTasks,
+    service: LessonServiceDep,
+    session_factory: SessionFactoryDep,
+    video_client: VideoClientDep,
+):
+    """Одразу повертає **202 Accepted** зі статусом `pending` у `external_video_metadata`.
+    Метадані (назва, автор, мініатюра) підтягуються у фоні через oEmbed; результат
+    з'явиться в уроці зі статусом `ready` або `failed` (див. `GET /lessons/{id}`)."""
+    lesson = await service.attach_external_video(lesson_id, data.url)
+    background_tasks.add_task(
+        fetch_and_store_video_metadata,
+        lesson_id=lesson_id,
+        url=data.url,
+        session_factory=session_factory,
+        client=video_client,
+    )
+    return lesson
+
+
+@router.delete(
+    "/lessons/{lesson_id}/external-video",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="Відкріпити зовнішнє відео",
+    responses=NOT_FOUND,
+)
+async def detach_external_video(lesson_id: LessonIdPath, service: LessonServiceDep) -> Response:
+    await service.clear_external_video(lesson_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

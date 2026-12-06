@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Index, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -17,7 +17,11 @@ if TYPE_CHECKING:
 class Enrollment(Base):
     __tablename__ = "enrollments"
     __table_args__ = (
+        # UNIQUE(student_id, course_id) вже індексує student_id (ведуча колонка);
+        # course_id потребує власного індексу: фільтр GET /enrollments?course_id=
+        # та перевірка FK при каскадному видаленні курсу.
         UniqueConstraint("student_id", "course_id", name="uq_enrollments_student_id_course_id"),
+        Index("ix_enrollments_course_id", "course_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

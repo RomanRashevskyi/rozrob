@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, false, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, false, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -16,6 +16,19 @@ if TYPE_CHECKING:
 
 class Course(Base):
     __tablename__ = "courses"
+    __table_args__ = (
+        # GET /courses без фільтрів: ORDER BY created_at DESC, id DESC LIMIT n
+        Index("ix_courses_created_at_id", "created_at", "id"),
+        # GET /courses?teacher_id=...: фільтр + сортування (також покриває FK teacher_id)
+        Index("ix_courses_teacher_id_created_at", "teacher_id", "created_at", "id"),
+        # GET /courses?is_published=true: частковий індекс лише для опублікованих
+        Index(
+            "ix_courses_published_created_at",
+            "created_at",
+            "id",
+            postgresql_where=text("is_published"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(255))

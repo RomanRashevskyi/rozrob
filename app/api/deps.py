@@ -1,12 +1,15 @@
 from typing import Annotated
 
 from fastapi import Depends, Query
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.session import get_session
+from app.db.session import get_session, get_session_factory
+from app.integrations.video_metadata import VideoMetadataClient, get_video_metadata_client
 from app.services import CourseService, EnrollmentService, LessonService
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+SessionFactoryDep = Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)]
+VideoClientDep = Annotated[VideoMetadataClient, Depends(get_video_metadata_client)]
 
 
 class PaginationParams:

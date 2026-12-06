@@ -130,3 +130,19 @@ class LessonService(BaseService[Lesson]):
         lesson.material_url = None
         await self.commit()
         await self.storage.delete(old_path)
+
+    # --- зовнішнє відео (метадані підтягуються у фоні) ---
+
+    async def attach_external_video(self, lesson_id: int, url: str) -> Lesson:
+        """Фіксує посилання зі статусом pending; метадані дозавантажує фонова задача."""
+        lesson = await self.get_or_404(lesson_id)
+        lesson.external_video_metadata = {"url": url, "status": "pending"}
+        await self.commit()
+        return lesson
+
+    async def clear_external_video(self, lesson_id: int) -> None:
+        lesson = await self.get_or_404(lesson_id)
+        if lesson.external_video_metadata is None:
+            raise NotFoundError(f"Lesson with id={lesson_id} has no external video")
+        lesson.external_video_metadata = None
+        await self.commit()

@@ -54,13 +54,11 @@ class BaseRepository(Generic[ModelT]):
         total = await self.session.scalar(count_stmt) or 0
 
         column = self.sortable_columns.get(sort_by, self.model.id)
-        direction = column.desc() if descending else column.asc()
-        # другий ключ (id) робить порядок детермінованим, а пагінацію — стабільною
-        stmt = (
-            stmt.where(*conditions)
-            .order_by(direction, self.model.id.asc())
-            .limit(limit)
-            .offset(offset)
-        )
+        id_column = self.model.id
+        # Другий ключ (id) робить порядок детермінованим, а пагінацію — стабільною.
+        # Напрямок збігається з основним, тож B-tree індекс (колонка, id) читається
+        # в будь-якому напрямку без окремого кроку сортування.
+        order = (column.desc(), id_column.desc()) if descending else (column.asc(), id_column.asc())
+        stmt = stmt.where(*conditions).order_by(*order).limit(limit).offset(offset)
         result = await self.session.execute(stmt)
         return result.scalars().all(), total
