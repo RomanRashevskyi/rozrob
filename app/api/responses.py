@@ -2,6 +2,15 @@
 
 from app.schemas.problem import ProblemDetails, ValidationProblemDetails
 
+UNAUTHORIZED = {
+    401: {
+        "model": ProblemDetails,
+        "description": (
+            "Відсутній, недійсний, прострочений або відкликаний токен / невірні облікові дані "
+            "(application/problem+json, заголовок WWW-Authenticate: Bearer)"
+        ),
+    }
+}
 NOT_FOUND = {
     404: {"model": ProblemDetails, "description": "Ресурс не знайдено (application/problem+json)"}
 }

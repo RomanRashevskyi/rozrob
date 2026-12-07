@@ -9,13 +9,18 @@ from app.core.logging import setup_logging
 from app.core.problem import register_exception_handlers
 from app.db.session import engine
 from app.integrations.video_metadata import close_video_metadata_client
-from app.routers import courses, enrollments, external, health, lessons
+from app.routers import auth, courses, enrollments, external, health, lessons
 
 DESCRIPTION = """
 Навчальна платформа онлайн-навчання (монолітний застосунок, семестр 7).
 
 **Курси** містять **уроки**; студенти **записуються** на опубліковані курси.
 До уроку можна прикріпити матеріал — PDF або MP4 — чи посилання на відео YouTube/Vimeo.
+
+### Автентифікація
+1. `POST /auth/register` — реєстрація, `POST /auth/login` — пара токенів `access` + `refresh`.
+2. Натисніть **Authorize** і вставте `access_token` (захищені ендпоінти: `GET /auth/me`).
+3. `POST /auth/refresh` — ротація пари, `POST /auth/logout` — відкликання сесії.
 
 ### Конвенції API
 * **Помилки** повертаються у форматі [RFC 7807](https://www.rfc-editor.org/rfc/rfc7807)
@@ -28,6 +33,10 @@ DESCRIPTION = """
 
 TAGS_METADATA = [
     {"name": "Health", "description": "Перевірка стану сервісу та доступності БД."},
+    {
+        "name": "Auth",
+        "description": "Реєстрація, вхід, оновлення та відкликання JWT-токенів (Argon2id).",
+    },
     {"name": "Courses", "description": "Курси: CRUD, пошук, фільтрація, сортування."},
     {
         "name": "Lessons",
@@ -73,6 +82,7 @@ def create_app() -> FastAPI:
     )
     register_exception_handlers(app)
     app.include_router(health.router)
+    app.include_router(auth.router)
     app.include_router(courses.router)
     app.include_router(lessons.router)
     app.include_router(enrollments.router)

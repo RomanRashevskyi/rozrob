@@ -6,6 +6,7 @@ from app.models.enums import UserRole
 from app.models.lesson import Lesson
 from app.models.progress import Progress
 from app.models.quiz import Quiz, QuizSubmission
+from app.models.refresh_token import RefreshToken
 from app.models.user import User
 
 __all__ = [
@@ -15,6 +16,7 @@ __all__ = [
     "Progress",
     "Quiz",
     "QuizSubmission",
+    "RefreshToken",
     "User",
     "UserRole",
 ]

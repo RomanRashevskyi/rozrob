@@ -268,3 +268,59 @@ docker compose exec db psql -U olp_user -d olp_bench -c \
 Сортування списків тепер використовує однаковий напрямок для основного поля та `id`
 (`created_at DESC, id DESC`), тому B-tree індекс `(created_at, id)` читається без окремого
 кроку сортування.
+
+<!-- stage-5 -->
+
+## Етап 5: JWT-автентифікація
+
+### Ендпоінти
+
+| Метод | Шлях | Опис |
+|-------|------|------|
+| POST | `/auth/register` | Реєстрація (роль завжди `student`), пароль → Argon2id |
+| POST | `/auth/login` | Пара токенів `access` + `refresh` |
+| POST | `/auth/refresh` | Ротація: старий refresh відкликається, видається нова пара |
+| POST | `/auth/logout` | Відкликання сесії (`204`, ідемпотентно) |
+| GET | `/auth/me` | **Захищений** ендпоінт: потрібен `Authorization: Bearer <access>` |
+
+Захист ендпоінта — залежність `CurrentUserDep` (`app/api/deps.py`). Решту ендпоінтів (курси,
+уроки, записи) буде захищено разом з ролями на Етапі 6.
+
+### Як це працює
+
+- **Паролі:** Argon2id (параметри в `ARGON2_*`), у БД лише хеш; перевірка в окремому потоці;
+  для відсутнього email перевіряється «пустушка», щоб час відповіді не видавав існування акаунта.
+- **Access-токен:** JWT (HS256), живе `ACCESS_TOKEN_EXPIRE_MINUTES` (15 хв). Claims: `iss`, `sub`,
+  `sid` (сесія), `type`, `jti`, `iat`, `exp`. Алгоритм зафіксований (захист від `alg=none`).
+- **Refresh-токен:** JWT, живе `REFRESH_TOKEN_EXPIRE_DAYS` (7 днів), **одноразовий**: у таблиці
+  `refresh_tokens` зберігається лише `jti`, спільний `family_id` об'єднує токени однієї сесії.
+- **Відкликання:** `logout` заповнює `revoked_at` для всієї сесії. Access-токени перевіряються на
+  активність сесії, тож після виходу вони перестають працювати одразу.
+- **Повторне використання refresh-токена** = ознака викрадення → відкликається вся сесія.
+- Прибирання прострочених токенів: `python -m scripts.purge_tokens` (запускати за розкладом).
+
+### Конфігурація
+
+| Змінна | dev / test | prod |
+|--------|------------|------|
+| `JWT_SECRET_KEY` | є небезпечне значення за замовчуванням | **обов'язкова**, ≥ 32 символи, не дефолтна |
+| `ARGON2_*` | 3 / 64 MiB / 4 (у тестах дешевше) | не слабше 2 ітерацій та 19 MiB |
+
+Згенерувати ключ: `python -c "import secrets; print(secrets.token_urlsafe(64))"`.
+
+### Запуск
+
+```bash
+pip install -r requirements.txt     # + PyJWT, argon2-cffi, email-validator
+alembic upgrade head                 # міграція 0003: таблиця refresh_tokens
+python -m scripts.seed               # тестові користувачі, пароль Password123!
+```
+
+### Приклад сценарію
+
+```bash
+curl -s -X POST localhost:8000/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"student1@example.com","password":"Password123!"}'
+```
+
+У Swagger UI: виконайте `/auth/login`, натисніть **Authorize**, вставте `access_token`.
