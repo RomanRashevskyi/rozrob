@@ -4,10 +4,20 @@ class AppError(Exception):
     status_code: int = 500
     title: str = "Internal Server Error"
     problem_type: str = "internal-error"
+    headers: dict[str, str] | None = None
 
     def __init__(self, detail: str | None = None) -> None:
         self.detail = detail or self.title
         super().__init__(self.detail)
+
+
+class UnauthorizedError(AppError):
+    """Відсутні або недійсні облікові дані (RFC 9110: 401 + WWW-Authenticate)."""
+
+    status_code = 401
+    title = "Unauthorized"
+    problem_type = "unauthorized"
+    headers = {"WWW-Authenticate": "Bearer"}
 
 
 class NotFoundError(AppError):

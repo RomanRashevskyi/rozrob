@@ -55,6 +55,7 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
         title=exc.title,
         detail=exc.detail,
         type_=f"{PROBLEM_TYPE_PREFIX}{exc.problem_type}",
+        headers=exc.headers,
     )
 
 

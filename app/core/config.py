@@ -9,12 +9,20 @@ Prod валідується при старті: небезпечна конфі
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["dev", "test", "prod"]
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 DEFAULT_DEV_PASSWORD = "olp_password"
+DEV_JWT_SECRET = "dev-only-insecure-jwt-secret-do-not-use-in-production-0123456789"
+TEST_JWT_SECRET = "test-only-insecure-jwt-secret-for-automated-tests-0123456789"
+KNOWN_INSECURE_JWT_SECRETS = frozenset({DEV_JWT_SECRET, TEST_JWT_SECRET})
+
+# Мінімум за рекомендаціями OWASP для Argon2id: 19 MiB пам'яті, 2 ітерації
+PROD_MIN_ARGON2_MEMORY_KIB = 19456
+PROD_MIN_ARGON2_TIME_COST = 2
 
 
 class _EnvironmentProbe(BaseSettings):
@@ -34,7 +42,7 @@ class AppSettings(BaseSettings):
     app_version: str = "0.1.0"
     environment: Environment = "dev"
     debug: bool = False
-    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_level: LogLevel = "INFO"
     docs_enabled: bool = True
 
     # --- БД ---
@@ -43,6 +51,18 @@ class AppSettings(BaseSettings):
     db_pool_size: int = Field(default=5, ge=1, le=100)
     db_max_overflow: int = Field(default=10, ge=0, le=200)
     test_database_url: str | None = None
+
+    # --- автентифікація ---
+    jwt_secret_key: SecretStr
+    jwt_algorithm: Literal["HS256"] = "HS256"
+    jwt_issuer: str = "online-learning-platform"
+    access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
+    refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
+
+    # --- Argon2id ---
+    argon2_time_cost: int = Field(default=3, ge=1, le=10)
+    argon2_memory_cost_kib: int = Field(default=65536, ge=8, le=1_048_576)
+    argon2_parallelism: int = Field(default=4, ge=1, le=16)
 
     # --- файли ---
     upload_dir: str = "uploads"
@@ -67,7 +87,8 @@ class DevSettings(AppSettings):
 
     environment: Literal["dev"] = "dev"
     debug: bool = True
-    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "DEBUG"
+    log_level: LogLevel = "DEBUG"
+    jwt_secret_key: SecretStr = SecretStr(DEV_JWT_SECRET)  # лише для локальної розробки
 
 
 class TestingSettings(AppSettings):
@@ -76,7 +97,12 @@ class TestingSettings(AppSettings):
     )
 
     environment: Literal["test"] = "test"
-    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "WARNING"
+    log_level: LogLevel = "WARNING"
+    jwt_secret_key: SecretStr = SecretStr(TEST_JWT_SECRET)
+    # дешеве хешування, щоб автотести працювали швидко
+    argon2_time_cost: int = Field(default=1, ge=1, le=10)
+    argon2_memory_cost_kib: int = Field(default=8192, ge=8, le=1_048_576)
+    argon2_parallelism: int = Field(default=1, ge=1, le=16)
 
 
 class ProdSettings(AppSettings):
@@ -96,6 +122,18 @@ class ProdSettings(AppSettings):
             raise ValueError("DB_ECHO must be false in production (SQL would leak into logs)")
         if DEFAULT_DEV_PASSWORD in self.database_url:
             raise ValueError("DATABASE_URL uses the default development password")
+
+        secret = self.jwt_secret_key.get_secret_value()
+        if len(secret) < 32:
+            raise ValueError("JWT_SECRET_KEY must be at least 32 characters in production")
+        if secret in KNOWN_INSECURE_JWT_SECRETS:
+            raise ValueError("JWT_SECRET_KEY uses an insecure default value")
+
+        if (
+            self.argon2_memory_cost_kib < PROD_MIN_ARGON2_MEMORY_KIB
+            or self.argon2_time_cost < PROD_MIN_ARGON2_TIME_COST
+        ):
+            raise ValueError("Argon2 parameters are too weak for production")
         return self
 
 
