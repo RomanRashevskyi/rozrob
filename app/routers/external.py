@@ -2,8 +2,15 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Response
 
-from app.api.deps import VideoClientDep
-from app.api.responses import BAD_GATEWAY, GATEWAY_TIMEOUT, NOT_FOUND, UNPROCESSABLE
+from app.api.deps import TeacherOrAdminDep, VideoClientDep
+from app.api.responses import (
+    BAD_GATEWAY,
+    FORBIDDEN,
+    GATEWAY_TIMEOUT,
+    NOT_FOUND,
+    UNAUTHORIZED,
+    UNPROCESSABLE,
+)
 from app.schemas.video import VideoMetadata
 
 router = APIRouter(prefix="/external", tags=["External"])
@@ -24,6 +31,8 @@ router = APIRouter(prefix="/external", tags=["External"])
                 }
             },
         },
+        **UNAUTHORIZED,
+        **FORBIDDEN,
         **NOT_FOUND,
         **UNPROCESSABLE,
         **BAD_GATEWAY,
@@ -41,12 +50,13 @@ async def get_video_metadata(
         ),
     ],
     response: Response,
+    user: TeacherOrAdminDep,
     client: VideoClientDep,
 ):
-    """Звертається до oEmbed-ендпоінта провайдера через `httpx` з тайм-аутом і повторами
-    при тимчасових збоях. Успішні відповіді кешуються в пам'яті (TTL), заголовок `X-Cache`
-    показує, звідки взято дані. Помилки: 404 (відео немає), 502 (збій провайдера),
-    504 (тайм-аут), 422 (непідтримуване посилання)."""
+    """Доступно викладачам та адміністраторам (ендпоінт витрачає ресурси сервера й квоту
+    зовнішнього API, тому анонімам і студентам він закритий). Звертається до oEmbed через
+    `httpx` з тайм-аутом і повторами; успішні відповіді кешуються, `X-Cache` показує джерело.
+    Помилки: 404 (відео немає), 502 (збій провайдера), 504 (тайм-аут), 422 (чужий хост)."""
     result = await client.fetch(url)
     response.headers["X-Cache"] = "HIT" if result.cached else "MISS"
     return result.metadata

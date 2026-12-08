@@ -3,6 +3,7 @@ from collections.abc import Sequence
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
+from app.models.course import Course
 from app.models.enrollment import Enrollment
 from app.repositories.base import BaseRepository
 
@@ -36,6 +37,7 @@ class EnrollmentRepository(BaseRepository[Enrollment]):
         *,
         student_id: int | None,
         course_id: int | None,
+        course_owner_id: int | None,
         sort_by: str,
         descending: bool,
         limit: int,
@@ -46,6 +48,9 @@ class EnrollmentRepository(BaseRepository[Enrollment]):
             conditions.append(Enrollment.student_id == student_id)
         if course_id is not None:
             conditions.append(Enrollment.course_id == course_id)
+        if course_owner_id is not None:  # викладач бачить лише записи на власні курси
+            owned_courses = select(Course.id).where(Course.teacher_id == course_owner_id)
+            conditions.append(Enrollment.course_id.in_(owned_courses))
 
         # студент і курс — в одному запиті разом зі списком записів
         stmt = select(Enrollment).options(

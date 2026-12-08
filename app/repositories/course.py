@@ -4,6 +4,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.models.course import Course
+from app.models.enums import UserRole
 from app.repositories.base import BaseRepository
 
 
@@ -32,12 +33,23 @@ class CourseRepository(BaseRepository[Course]):
         search: str | None,
         teacher_id: int | None,
         is_published: bool | None,
+        viewer_role: UserRole,
+        viewer_id: int,
         sort_by: str,
         descending: bool,
         limit: int,
         offset: int,
     ) -> tuple[Sequence[Course], int]:
         conditions = []
+
+        # Видимість: адмін бачить усе, викладач — опубліковане та власні чернетки,
+        # студент — лише опубліковане. Фільтр діє на рівні SQL, тому total та пагінація
+        # коректні, а чужі чернетки не потрапляють навіть у вибірку.
+        if viewer_role == UserRole.STUDENT:
+            conditions.append(Course.is_published)
+        elif viewer_role == UserRole.TEACHER:
+            conditions.append(or_(Course.is_published, Course.teacher_id == viewer_id))
+
         if search:
             conditions.append(
                 or_(

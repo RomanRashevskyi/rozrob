@@ -1,7 +1,9 @@
 from datetime import datetime
 
+from pydantic import ConfigDict
+
 from app.models.enums import UserRole
-from app.schemas.common import ORMSchema
+from app.schemas.common import ORMSchema, StrictSchema
 
 
 class UserShort(ORMSchema):
@@ -19,3 +21,9 @@ class UserRead(ORMSchema):
     full_name: str
     role: UserRole
     created_at: datetime
+
+
+class RoleUpdate(StrictSchema):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"role": "teacher"}]})
+
+    role: UserRole

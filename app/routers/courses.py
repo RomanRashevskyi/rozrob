@@ -2,8 +2,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, Response, status
 
-from app.api.deps import CourseServiceDep, PaginationDep
-from app.api.responses import NOT_FOUND, UNPROCESSABLE
+from app.api.deps import CourseServiceDep, CurrentUserDep, PaginationDep, TeacherOrAdminDep
+from app.api.responses import FORBIDDEN, NOT_FOUND, UNAUTHORIZED, UNPROCESSABLE
 from app.schemas.common import Page
 from app.schemas.course import CourseCreate, CourseDetail, CourseRead, CourseUpdate
 from app.schemas.query import CourseSortField, SortOrder
@@ -18,20 +18,22 @@ CourseIdPath = Annotated[int, Path(gt=0, description="ID курсу")]
     response_model=CourseDetail,
     status_code=status.HTTP_201_CREATED,
     summary="Створити курс",
-    responses={**NOT_FOUND, **UNPROCESSABLE},
+    responses={**UNAUTHORIZED, **FORBIDDEN, **UNPROCESSABLE},
 )
-async def create_course(data: CourseCreate, service: CourseServiceDep):
-    """Створює курс. Викладач (`teacher_id`) має існувати та мати роль `teacher` або `admin`."""
-    return await service.create(data)
+async def create_course(data: CourseCreate, user: TeacherOrAdminDep, service: CourseServiceDep):
+    """Доступно ролям `teacher` та `admin`. Автором курсу стає поточний користувач
+    (поле `teacher_id` у тілі не приймається)."""
+    return await service.create(user, data)
 
 
 @router.get(
     "",
     response_model=Page[CourseRead],
     summary="Список курсів",
-    responses=UNPROCESSABLE,
+    responses={**UNAUTHORIZED, **UNPROCESSABLE},
 )
 async def list_courses(
+    user: CurrentUserDep,
     service: CourseServiceDep,
     pagination: PaginationDep,
     search: Annotated[
@@ -45,8 +47,10 @@ async def list_courses(
     ),
     order: Annotated[SortOrder, Query(description="Напрямок сортування")] = SortOrder.DESC,
 ):
-    """Повертає сторінку курсів разом із викладачем (один JOIN, без N+1)."""
+    """Видимість залежить від ролі: студент бачить лише опубліковані курси, викладач —
+    опубліковані та власні чернетки, адміністратор — усі."""
     rows, total = await service.search(
+        user,
         search=search,
         teacher_id=teacher_id,
         is_published=is_published,
@@ -67,22 +71,28 @@ async def list_courses(
     "/{course_id}",
     response_model=CourseDetail,
     summary="Деталі курсу",
-    responses=NOT_FOUND,
+    responses={**UNAUTHORIZED, **NOT_FOUND},
 )
-async def get_course(course_id: CourseIdPath, service: CourseServiceDep):
-    """Курс із викладачем та впорядкованим списком уроків (2 запити до БД)."""
-    return await service.get_detail(course_id)
+async def get_course(course_id: CourseIdPath, user: CurrentUserDep, service: CourseServiceDep):
+    """Курс із викладачем та впорядкованим списком уроків (2 запити до БД).
+    Чужа неопублікована чернетка повертає 404."""
+    return await service.get_detail(user, course_id)
 
 
 @router.patch(
     "/{course_id}",
     response_model=CourseDetail,
     summary="Оновити курс (частково)",
-    responses={**NOT_FOUND, **UNPROCESSABLE},
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **UNPROCESSABLE},
 )
-async def update_course(course_id: CourseIdPath, data: CourseUpdate, service: CourseServiceDep):
-    """Оновлює лише передані поля. `teacher_id` змінити не можна."""
-    return await service.update(course_id, data)
+async def update_course(
+    course_id: CourseIdPath,
+    data: CourseUpdate,
+    user: TeacherOrAdminDep,
+    service: CourseServiceDep,
+):
+    """Лише власник курсу або `admin`. Оновлює лише передані поля."""
+    return await service.update(user, course_id, data)
 
 
 @router.delete(
@@ -90,9 +100,11 @@ async def update_course(course_id: CourseIdPath, data: CourseUpdate, service: Co
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     summary="Видалити курс",
-    responses=NOT_FOUND,
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND},
 )
-async def delete_course(course_id: CourseIdPath, service: CourseServiceDep) -> Response:
-    """Видаляє курс разом з уроками та записами (каскад на рівні БД)."""
-    await service.delete(course_id)
+async def delete_course(
+    course_id: CourseIdPath, user: TeacherOrAdminDep, service: CourseServiceDep
+) -> Response:
+    """Лише власник курсу або `admin`. Каскадно видаляє уроки, записи та файли."""
+    await service.delete(user, course_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

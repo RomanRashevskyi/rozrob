@@ -8,9 +8,10 @@ from app.schemas.user import UserShort
 
 
 class EnrollmentCreate(StrictSchema):
-    model_config = ConfigDict(json_schema_extra={"examples": [{"student_id": 3, "course_id": 1}]})
+    """Студент завжди записується сам: student_id береться з токена, а не з тіла запиту."""
 
-    student_id: int = Field(gt=0, description="ID студента (роль student)")
+    model_config = ConfigDict(json_schema_extra={"examples": [{"course_id": 1}]})
+
     course_id: int = Field(gt=0, description="ID опублікованого курсу")
 
 

@@ -11,8 +11,22 @@ UNAUTHORIZED = {
         ),
     }
 }
+FORBIDDEN = {
+    403: {
+        "model": ProblemDetails,
+        "description": (
+            "Недостатньо прав: невідповідна роль або чужий ресурс (application/problem+json)"
+        ),
+    }
+}
 NOT_FOUND = {
-    404: {"model": ProblemDetails, "description": "Ресурс не знайдено (application/problem+json)"}
+    404: {
+        "model": ProblemDetails,
+        "description": (
+            "Ресурс не знайдено або прихований від користувача, наприклад чужа чернетка "
+            "(application/problem+json)"
+        ),
+    }
 }
 CONFLICT = {
     409: {
