@@ -4,10 +4,14 @@
 * Схема створюється один раз за сесію, між тестами таблиці очищаються (TRUNCATE).
 * get_session / get_session_factory підміняються на тестову БД, файли пишуться у tmp_path.
 * Зовнішній oEmbed-API замінено на httpx.MockTransport: тести не ходять в інтернет.
+* `auth` — готові заголовки Authorization для кожної ролі (справжні access-токени
+  з активною сесією в БД), тож усі перевірки проходять через реальну автентифікацію.
 """
 
 import asyncio
+import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -21,11 +25,12 @@ from sqlalchemy.pool import NullPool
 
 from app.core.cache import TTLCache
 from app.core.config import settings
+from app.core.security import create_access_token
 from app.db.base import Base
 from app.db.session import get_session, get_session_factory
 from app.integrations.video_metadata import VideoMetadataClient, get_video_metadata_client
 from app.main import app
-from app.models import User, UserRole
+from app.models import RefreshToken, User, UserRole
 
 SAMPLE_OEMBED: dict[str, Any] = {
     "title": "Intro to Python",
@@ -146,10 +151,11 @@ async def client(
 
 @pytest_asyncio.fixture
 async def users(session_factory: async_sessionmaker[AsyncSession]) -> dict[str, int]:
-    """Тестові користувачі: admin, teacher, student, student2 -> їхні id."""
+    """Тестові користувачі -> їхні id: admin, teacher, teacher2, student, student2."""
     specs = {
         "admin": ("admin@test.dev", "Admin", UserRole.ADMIN),
         "teacher": ("teacher@test.dev", "Teacher", UserRole.TEACHER),
+        "teacher2": ("teacher2@test.dev", "Teacher Two", UserRole.TEACHER),
         "student": ("student@test.dev", "Student One", UserRole.STUDENT),
         "student2": ("student2@test.dev", "Student Two", UserRole.STUDENT),
     }
@@ -161,3 +167,27 @@ async def users(session_factory: async_sessionmaker[AsyncSession]) -> dict[str, 
         session.add_all(objects.values())
         await session.commit()
         return {key: obj.id for key, obj in objects.items()}
+
+
+@pytest_asyncio.fixture
+async def auth(
+    session_factory: async_sessionmaker[AsyncSession], users: dict[str, int]
+) -> dict[str, dict[str, str]]:
+    """Заголовки Authorization для кожного тестового користувача: auth["teacher"] тощо."""
+    expires_at = datetime.now(UTC) + timedelta(days=7)
+    headers: dict[str, dict[str, str]] = {}
+    async with session_factory() as session:
+        for key, user_id in users.items():
+            session_id = uuid.uuid4().hex
+            session.add(
+                RefreshToken(
+                    user_id=user_id,
+                    jti=uuid.uuid4().hex,
+                    family_id=session_id,
+                    expires_at=expires_at,
+                )
+            )
+            token = create_access_token(user_id, session_id)
+            headers[key] = {"Authorization": f"Bearer {token}"}
+        await session.commit()
+    return headers

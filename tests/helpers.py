@@ -5,7 +5,7 @@ STRONG_PASSWORD = "Passw0rd!x"
 
 async def create_course(
     client: AsyncClient,
-    teacher_id: int,
+    headers: dict[str, str],
     *,
     title: str = "Python Basics",
     description: str = "Intro",
@@ -13,28 +13,30 @@ async def create_course(
 ) -> dict:
     response = await client.post(
         "/courses",
-        json={
-            "title": title,
-            "description": description,
-            "teacher_id": teacher_id,
-            "is_published": is_published,
-        },
+        json={"title": title, "description": description, "is_published": is_published},
+        headers=headers,
     )
     assert response.status_code == 201, response.text
     return response.json()
 
 
 async def create_lesson(
-    client: AsyncClient, course_id: int, *, title: str = "Lesson", **extra
+    client: AsyncClient,
+    headers: dict[str, str],
+    course_id: int,
+    *,
+    title: str = "Lesson",
+    **extra,
 ) -> dict:
-    response = await client.post(f"/courses/{course_id}/lessons", json={"title": title, **extra})
+    response = await client.post(
+        f"/courses/{course_id}/lessons", json={"title": title, **extra}, headers=headers
+    )
     assert response.status_code == 201, response.text
     return response.json()
 
 
-async def enroll(client: AsyncClient, student_id: int, course_id: int):
-    payload = {"student_id": student_id, "course_id": course_id}
-    return await client.post("/enrollments", json=payload)
+async def enroll(client: AsyncClient, headers: dict[str, str], course_id: int):
+    return await client.post("/enrollments", json={"course_id": course_id}, headers=headers)
 
 
 async def register_user(
