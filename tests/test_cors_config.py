@@ -12,6 +12,7 @@ def prod_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     monkeypatch.setenv("ENVIRONMENT", "prod")
     monkeypatch.setenv("DATABASE_URL", STRONG_URL)
     monkeypatch.setenv("JWT_SECRET_KEY", STRONG_SECRET)
+    monkeypatch.setenv("ALLOWED_HOSTS", "api.example.com")
     monkeypatch.setenv("DEBUG", "false")
     monkeypatch.setenv("DB_ECHO", "false")
     for name in (
@@ -21,6 +22,11 @@ def prod_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
         "CORS_ALLOWED_ORIGINS",
         "SECURITY_HEADERS_ENABLED",
         "HSTS_ENABLED",
+        "RATE_LIMIT_ENABLED",
+        "GITHUB_CLIENT_ID",
+        "GITHUB_CLIENT_SECRET",
+        "OAUTH_REDIRECT_URL",
+        "OAUTH_COOKIE_SECURE",
     ):
         monkeypatch.delenv(name, raising=False)
     return monkeypatch

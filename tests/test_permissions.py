@@ -157,6 +157,11 @@ async def test_every_protected_route_is_covered_by_the_matrix(client) -> None:
         ("POST", "/auth/login"),
         ("POST", "/auth/refresh"),
         ("POST", "/auth/logout"),
+        # потік OAuth2: початок і callback публічні (захищені state), див. test_oauth.py
+        ("GET", "/auth/oauth/github/login"),
+        ("GET", "/auth/oauth/github/callback"),
+        # захищений, але залежить від налаштування OAuth: див. test_oauth.py::test_link_*
+        ("POST", "/auth/oauth/github/link"),
     }
     schema = (await client.get("/openapi.json")).json()
     declared = {
