@@ -1,11 +1,21 @@
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 
-from app.api.deps import AuthServiceDep, CurrentUserDep
-from app.api.responses import CONFLICT, UNAUTHORIZED, UNPROCESSABLE
+from app.api.deps import (
+    AuthServiceDep,
+    CurrentUserDep,
+    RateLimiterDep,
+    enforce_auth_rate_limit,
+)
+from app.api.responses import CONFLICT, TOO_MANY_REQUESTS, UNAUTHORIZED, UNPROCESSABLE
+from app.core.rate_limit import enforce_login_limit
 from app.schemas.auth import LoginRequest, RefreshRequest, RegisterRequest, TokenPair
 from app.schemas.user import UserRead
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
+
+# Ліміт частоти на IP діє на всі ендпоінти, що приймають облікові дані або токени
+# (але не на /auth/me, який викликається часто).
+RATE_LIMITED = [Depends(enforce_auth_rate_limit)]
 
 
 @router.post(
@@ -13,7 +23,8 @@ router = APIRouter(prefix="/auth", tags=["Auth"])
     response_model=UserRead,
     status_code=status.HTTP_201_CREATED,
     summary="Реєстрація",
-    responses={**CONFLICT, **UNPROCESSABLE},
+    dependencies=RATE_LIMITED,
+    responses={**CONFLICT, **UNPROCESSABLE, **TOO_MANY_REQUESTS},
 )
 async def register(data: RegisterRequest, service: AuthServiceDep):
     """Створює акаунт із роллю `student`. Пароль зберігається лише як хеш Argon2id.
@@ -25,12 +36,17 @@ async def register(data: RegisterRequest, service: AuthServiceDep):
     "/login",
     response_model=TokenPair,
     summary="Вхід",
-    responses={**UNAUTHORIZED, **UNPROCESSABLE},
+    dependencies=RATE_LIMITED,
+    responses={**UNAUTHORIZED, **UNPROCESSABLE, **TOO_MANY_REQUESTS},
 )
-async def login(data: LoginRequest, service: AuthServiceDep):
+async def login(
+    data: LoginRequest, request: Request, service: AuthServiceDep, limiter: RateLimiterDep
+):
     """Повертає пару токенів: `access` (короткий, для заголовка `Authorization: Bearer`)
     та `refresh` (довгий, лише для `/auth/refresh` і `/auth/logout`).
-    Невірний email і невірний пароль дають однакову відповідь 401."""
+    Невірний email і невірний пароль дають однакову відповідь 401. Кількість спроб для пари
+    (IP, email) обмежена: після перевищення — `429` із заголовком `Retry-After`."""
+    enforce_login_limit(limiter, request, data.email)
     return await service.login(data.email, data.password)
 
 
@@ -38,7 +54,8 @@ async def login(data: LoginRequest, service: AuthServiceDep):
     "/refresh",
     response_model=TokenPair,
     summary="Оновити пару токенів",
-    responses={**UNAUTHORIZED, **UNPROCESSABLE},
+    dependencies=RATE_LIMITED,
+    responses={**UNAUTHORIZED, **UNPROCESSABLE, **TOO_MANY_REQUESTS},
 )
 async def refresh(data: RefreshRequest, service: AuthServiceDep):
     """Ротація: старий refresh-токен стає недійсним, видається нова пара.
@@ -52,7 +69,8 @@ async def refresh(data: RefreshRequest, service: AuthServiceDep):
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     summary="Вихід (відкликання сесії)",
-    responses={**UNAUTHORIZED, **UNPROCESSABLE},
+    dependencies=RATE_LIMITED,
+    responses={**UNAUTHORIZED, **UNPROCESSABLE, **TOO_MANY_REQUESTS},
 )
 async def logout(data: RefreshRequest, service: AuthServiceDep) -> Response:
     """Відкликає сесію refresh-токена: надалі не працюють ні він, ні access-токени цієї

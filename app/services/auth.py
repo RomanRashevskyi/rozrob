@@ -67,9 +67,14 @@ class AuthService:
         if stored_hash and password_needs_rehash(stored_hash):
             user.hashed_password = await asyncio.to_thread(hash_password, password)
 
-        pair = await self._issue_pair(user.id, session_id=uuid.uuid4().hex)
+        pair = await self.start_session(user.id)
         await self.session.commit()
         return pair
+
+    async def start_session(self, user_id: int) -> TokenPair:
+        """Нова сесія (нова «родина» refresh-токенів) і пара токенів. Commit — на викликачі.
+        Використовується і паролем, і входом через OAuth."""
+        return await self._issue_pair(user_id, session_id=uuid.uuid4().hex)
 
     # --- refresh / logout ---
 
