@@ -17,5 +17,28 @@ services:
       timeout: 3s
       retries: 10
 
+  # Застосунок у контейнері: docker compose --profile app up --build
+  # (звичайний `docker compose up -d db` запускає лише БД)
+  api:
+    profiles: ["app"]
+    build: .
+    container_name: olp_api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      UPLOAD_DIR: /data/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    volumes:
+      - uploads:/data/uploads
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-server-header"
+
 volumes:
   pgdata:
+  uploads:

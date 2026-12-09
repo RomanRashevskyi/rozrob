@@ -324,3 +324,275 @@ curl -s -X POST localhost:8000/auth/login -H 'Content-Type: application/json' \
 ```
 
 У Swagger UI: виконайте `/auth/login`, натисніть **Authorize**, вставте `access_token`.
+
+<!-- stage-6 -->
+
+## Етап 6: ролі, власність та HTTP-безпека
+
+### Рольова модель
+
+| Роль | Що може |
+|------|---------|
+| `student` | переглядає опубліковані курси й уроки, записується на курс **для себе**, бачить власні записи |
+| `teacher` | створює курси, редагує/видаляє **лише власні** курси, уроки, матеріали, зовнішнє відео; бачить записи на свої курси та власні чернетки |
+| `admin` | усе вище для будь-яких курсів, бачить усі записи, змінює ролі (`PATCH /users/{id}/role`) |
+
+Нові акаунти завжди `student`; роль можна підвищити лише адміністратором. Роль береться з БД
+на кожен запит (а не з токена), тому зміна діє негайно.
+
+### Матриця доступу (скорочено)
+
+| Дія | anon | student | teacher (власник) | teacher (чужий) | admin |
+|-----|------|---------|-------------------|-----------------|-------|
+| Перегляд опублікованого курсу/уроку/файлу | 401 | 200 | 200 | 200 | 200 |
+| Перегляд чужої чернетки | 401 | 404 | 200 | 404 | 200 |
+| `POST /courses` (автор = токен) | 401 | 403 | 201 | 201 | 201 |
+| `PATCH/DELETE` курсу, уроків, матеріалів | 401 | 403 | 200/204 | **403** | 200/204 |
+| `POST /enrollments` (для себе) | 401 | 201 | 403 | 403 | 403 |
+| `GET /enrollments` | 401 | свої | на свої курси | на свої курси | усі |
+| `PATCH /users/{id}/role` | 401 | 403 | 403 | 403 | 200 |
+
+Повна матриця (25 сценаріїв × 6 акторів = 150 перевірок) — у `tests/test_permissions.py`; окремий тест
+перевіряє, що жоден захищений ендпоінт не лишився поза матрицею.
+
+### Статуси: 401 / 403 / 404
+
+- **401 Unauthorized** — немає, недійсний, прострочений або відкликаний токен
+  (заголовок `WWW-Authenticate: Bearer`). Повторний вхід може допомогти.
+- **403 Forbidden** — токен дійсний, але роль не підходить або ресурс чужий. Повторний вхід
+  нічого не змінить.
+- **404 Not Found** — ресурсу немає **або він прихований** від цього користувача (чужа
+  чернетка), щоб не розкривати факт її існування.
+
+Автентифікація завжди перевіряється раніше за валідацію тіла запиту: анонім отримує 401, а не 422.
+
+### CORS
+
+Білий список origin задається в `CORS_ALLOWED_ORIGINS` (через кому, формат
+`scheme://host[:port]`, без `*` та `/` в кінці). Порожній список = CORS вимкнено (лише
+same-origin). У prod дозволені тільки `https://`-origin. Дозволені методи: GET, POST, PUT,
+PATCH, DELETE, OPTIONS; заголовки: Authorization, Content-Type, Accept. `allow_credentials`
+вимкнено: токени передаються в заголовку, cookie не використовуються.
+
+### Заголовки безпеки (`SecurityHeadersMiddleware`)
+
+| Заголовок | Навіщо |
+|-----------|--------|
+| `X-Content-Type-Options: nosniff` | браузер не вгадує MIME-тип (завантажений файл не стане скриптом) |
+| `X-Frame-Options: DENY` | заборона вбудовування у `<iframe>` (clickjacking) |
+| `Referrer-Policy: no-referrer` | URL не витікає в `Referer` |
+| `Permissions-Policy` | вимкнено камеру, мікрофон, геолокацію, платежі |
+| `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` | для JSON-відповідей API |
+| `Cache-Control: no-store` | для `/auth/*` (відповіді з токенами не кешуються) |
+| `Strict-Transport-Security` | лише у prod (`HSTS_ENABLED`), за HTTPS |
+
+Заголовок `Server: uvicorn` вимикається ключем запуску: `uvicorn app.main:app --no-server-header`.
+
+### Захист від XSS, CSRF та SQL-ін'єкцій
+
+**XSS (міжсайтовий скриптинг).** API віддає лише JSON і файли, HTML не генерується, тому
+класичний reflected/stored XSS на боці сервера неможливий. Додатково: `nosniff` і суворий CSP
+на JSON-відповідях; користувацький текст (назви, описи, уроки) зберігається як дані й
+**не інтерпретується**; завантажені файли проходять перевірку типу й сигнатури, отримують
+згенероване сервером ім'я та віддаються з коректним `Content-Type`; з метаданих oEmbed
+свідомо відкидається поле `html`. Відповідальність за екранування при відображенні лежить на
+клієнті (фреймворки на кшталт React екранують за замовчуванням, не використовуйте
+`dangerouslySetInnerHTML` / `innerHTML` для даних із API). Swagger UI у prod вимкнено.
+
+**CSRF (підроблення міжсайтового запиту).** Атака працює, коли браузер **сам** додає облікові
+дані (cookie) до запиту. Тут автентифікація йде через заголовок `Authorization: Bearer`, який
+браузер автоматично не додає, а `allow_credentials=False` і CORS-білий список не дають чужим
+сайтам читати відповіді. Тому CSRF-токени не потрібні. Якщо refresh-токен колись переїде в
+cookie, потрібні `HttpOnly`, `Secure`, `SameSite=Strict/Lax` та окремий CSRF-токен.
+Токени краще тримати в пам'яті застосунку (не в `localStorage`), бо вони вразливі до XSS.
+
+**SQL-ін'єкції.** Увесь доступ до БД — через SQLAlchemy з **параметризованими запитами**:
+значення ніколи не підставляються в SQL рядками. Поля сортування (`sort_by`) проходять через
+`Enum` і білий список колонок, пошук використовує `icontains(autoescape=True)` (символи `%`
+та `_` екрануються), ідентифікатори в шляхах — цілі числа з валідацією (`gt=0`). Сирий SQL
+(`text(...)`) вживається лише у службових скриптах і тестах із константами, без даних
+користувача.
+
+### Перевірка
+
+```bash
+pytest -v                      # включно з матрицею прав і тестами CORS / заголовків
+curl -i localhost:8000/courses # 401 + WWW-Authenticate
+curl -I localhost:8000/health  # заголовки безпеки
+```
+
+<!-- stage-7 -->
+
+# Етап 7 і підсумок: OAuth2, hardening та архітектура системи
+
+## 1. Що це за система
+
+REST API платформи онлайн-навчання: викладачі створюють курси з уроками й матеріалами (PDF, MP4,
+посилання на відео), студенти записуються на курси, адміністратор керує ролями. Монолітний
+застосунок на FastAPI з багатошаровою архітектурою; межі шарів і модулів проведено так, щоб у
+наступному семестрі розділити його на мікросервіси без переписування логіки.
+
+### Архітектура
+
+```
+                  ┌────────────────────────── ASGI middleware (зовні → всередину) ──────────────┐
+ клієнт ──HTTPS──▶│ SecurityHeaders → CORS → TrustedHost → BodySizeLimit                         │
+                  └──────────────────────────────────────┬───────────────────────────────────────┘
+                                                         ▼
+   routers (HTTP, валідація Pydantic, залежності: rate limit, автентифікація, ролі)
+        │  /health  /auth  /auth/oauth/github  /users  /courses  /lessons  /enrollments  /external
+        ▼
+   services (бізнес-правила, політики доступу, межі транзакцій)
+        │   AuthService · OAuthService · CourseService · LessonService · EnrollmentService
+        ▼
+   repositories (SQLAlchemy 2.0 async, запити, пагінація, сортування)         integrations
+        ▼                                                                      ├─ GitHub OAuth2 (httpx)
+   PostgreSQL (Alembic-міграції 0001–0003, індекси)                            ├─ oEmbed YouTube/Vimeo (httpx, TTL-кеш)
+                                                                               └─ файлове сховище (uploads/)
+   фонові задачі (BackgroundTasks): сповіщення про матеріали, метадані зовнішнього відео
+```
+
+### Структура проєкту
+
+| Шлях | Призначення |
+|------|-------------|
+| `app/routers` | HTTP-контролери без бізнес-логіки |
+| `app/services` | бізнес-логіка, політики доступу, транзакції |
+| `app/repositories` | доступ до БД |
+| `app/models`, `alembic/` | ORM-моделі й міграції |
+| `app/schemas` | Pydantic-схеми запитів/відповідей (вхідні — `StrictSchema`) |
+| `app/core` | конфіг dev/test/prod, безпека (Argon2, JWT), RFC 7807, middleware, rate limit, OAuth state |
+| `app/integrations` | зовнішні API: GitHub OAuth, oEmbed |
+| `app/tasks` | фонові задачі |
+| `tests/` | інтеграційні та модульні тести (окрема тестова БД) |
+| `scripts/` | seed, EXPLAIN-демонстрація, очищення токенів |
+
+### Що зроблено по етапах
+
+| Етап | Зміст |
+|------|-------|
+| 1 | каркас, PostgreSQL, моделі, Alembic, `/health` |
+| 2 | CRUD, `selectinload`/`joinedload` (без N+1), пагінація/фільтри/сортування, RFC 7807 |
+| 3 | Swagger, тести з окремою БД, завантаження файлів (MIME, сигнатура, розмір) |
+| 4 | конфіги dev/prod, `BackgroundTasks`, `httpx` + retry + TTL-кеш, індекси й `EXPLAIN ANALYZE` |
+| 5 | JWT access+refresh, Argon2id, ротація та відкликання refresh-токенів |
+| 6 | ролі й власність, 401/403/404, CORS, заголовки безпеки |
+| 7 | вхід через GitHub (OAuth2), ліміти розміру запитів, rate limiting, hardening, аудит Mass Assignment |
+
+## 2. Вхід через GitHub (OAuth2 Authorization Code Flow)
+
+```
+браузер            наш API                                GitHub
+   │ GET /auth/oauth/github/login │                          │
+   │─────────────────────────────▶│ state = JWT(jti, exp)    │
+   │◀─ 302 → github.com/authorize?state=… + Set-Cookie oauth_state (HttpOnly, SameSite=Lax)
+   │────────────────────────────────────────────────────────▶│ користувач дозволяє доступ
+   │◀──────────────── 302 → /auth/oauth/github/callback?code=…&state=… ─│
+   │ GET callback (+ cookie)      │                          │
+   │─────────────────────────────▶│ 1) state == cookie, підпис, строк (інакше 400, GitHub не викликається)
+   │                              │ 2) POST /access_token (code + client_secret, «сервер-сервер»)
+   │                              │ 3) GET /user, /user/emails (лише verified primary email)
+   │◀─ 200 {access_token, refresh_token} (нова сесія платформи); cookie state видалено
+```
+
+- **State проти CSRF.** `state` — підписаний JWT зі строком дії; він іде в URL і дублюється в
+  HttpOnly-cookie. На callback перевіряються збіг із cookie (за сталий час), підпис і строк.
+  Зловмисник не може підсунути жертві свій код: у браузері жертви немає потрібної cookie.
+- **Політика ідентичності.** Акаунт впізнається за `(provider, id)`, а **не за email**. Збіг
+  email із локальним акаунтом дає `409`, а не автоматичне злиття: реєстрація за паролем не
+  підтверджує email, тож автозлиття дозволило б захопити акаунт жертви наперед (pre-hijacking).
+- **Явна прив'язка.** Користувач, який уже увійшов, викликає `POST /auth/oauth/github/link` і
+  завершує потік у браузері. Одна прив'язка на акаунт, чужий GitHub-акаунт прив'язати не можна.
+- Новий акаунт отримує роль `student` і `hashed_password = NULL`; вхід за паролем для нього
+  неможливий. Роль від провайдера ніколи не береться.
+- **Налаштування:** на GitHub створіть OAuth App (*Settings → Developer settings → OAuth Apps*),
+  Callback URL = `OAUTH_REDIRECT_URL`, а `GITHUB_CLIENT_ID` та `GITHUB_CLIENT_SECRET` додайте
+  до `.env`. Без них ендпоінти повертають `503`. Це потік для браузера: відкрийте
+  `http://localhost:8000/auth/oauth/github/login` у браузері.
+
+## 3. Огляд безпеки
+
+| Загроза | Захист | Де |
+|---------|--------|----|
+| Крадіжка паролів з БД | Argon2id із сіллю, параметри в хеші, авто-перехешування | `core/security.py` |
+| Підбір пароля / перебір акаунтів | rate limit (IP та IP+email), однакова відповідь на невірний email/пароль, «пустушка»-хеш | `core/rate_limit.py`, `AuthService` |
+| Викрадення токена | короткий access, одноразовий refresh із ротацією, виявлення повторного використання, відкликання сесії | `AuthService`, `refresh_tokens` |
+| Підробка JWT | зафіксований алгоритм, обов'язкові claims, перевірка `iss` і типу токена | `core/security.py` |
+| Підвищення привілеїв | RBAC (`require_roles`), перевірка власності, роль з БД на кожен запит | `api/deps.py`, `core/permissions.py` |
+| Mass Assignment | `extra="forbid"`, окремі схеми create/update, автор і студент з токена, аудит-тести | `schemas/`, `tests/test_mass_assignment.py` |
+| CSRF (вхід через OAuth) | підписаний `state` + HttpOnly-cookie, перевірка збігу | `core/oauth_state.py` |
+| CSRF (API) | токени в заголовку `Authorization`, без cookie-автентифікації; `text/plain` не сприймається як JSON | `api/deps.py` |
+| XSS | лише JSON/файли, `nosniff`, CSP на JSON, перевірка типу й сигнатури файлів, відкинуте `html` з oEmbed | `core/middleware.py`, `services/storage.py` |
+| SQL-ін'єкції | параметризовані запити ORM, білий список `sort_by`, `icontains(autoescape=True)` | `repositories/` |
+| DoS великими тілами | ліміт `Content-Length` і потоку (413), окремий ліміт завантажень, ліміти до автентифікації | `BodySizeLimitMiddleware` |
+| SSRF | запити лише на фіксовані ендпоінти YouTube/Vimeo/GitHub, allow-list хостів, без редиректів | `integrations/` |
+| Host header injection | `TrustedHostMiddleware` (`ALLOWED_HOSTS`, у prod обов'язково явні) | `main.py` |
+| Витік деталей помилок | генеричне 500 з кодом-посиланням, стектрейс лише в логах, валідація не повторює значення, Swagger вимкнено в prod, `DEBUG` у prod заборонено | `core/problem.py`, `ProdSettings` |
+| Небезпечна конфігурація prod | fail-fast: дефолтні паролі/ключі, `DEBUG`, `*` у хостах/CORS, http-origin, вимкнені ліміти → застосунок не стартує | `core/config.py` |
+
+**Відомі обмеження (чесно).** Лічильники rate limit і кеш oEmbed живуть у пам'яті процесу (при
+кількох воркерах кожен має свої). Фонові задачі втрачаються при перезапуску процесу. Email під час
+реєстрації за паролем не підтверджується. Файли зберігаються на локальному диску. Усе це свідомо
+вирішується на етапі мікросервісів (див. розділ 6).
+
+## 4. Rate limiting і ліміти розміру
+
+| Параметр | За замовчуванням | Дія |
+|----------|------------------|-----|
+| `RATE_LIMIT_AUTH_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS` | 10 / 60 с | запити до `/auth/*` (крім `/me`) з однієї IP → `429` + `Retry-After` |
+| `RATE_LIMIT_LOGIN_ATTEMPTS` | 5 / 60 с | спроби входу для пари (IP, email) |
+| `TRUSTED_PROXY_COUNT` | 0 | скільки проксі довіряємо в `X-Forwarded-For` (0 = ігнорувати заголовок) |
+| `MAX_REQUEST_BODY_KB` | 1024 | максимум для JSON-запитів → `413` |
+| `MAX_UPLOAD_SIZE_MB` | 50 | максимум файлу; ліміт запиту = файл + 1 МБ запасу на multipart |
+
+## 5. Запуск
+
+**Локально:**
+
+```bash
+git clone <repo-url> && cd online-learning-platform
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env
+docker compose up -d db
+alembic upgrade head
+python -m scripts.seed                                  # тестові користувачі, пароль Password123!
+uvicorn app.main:app --reload --no-server-header        # http://localhost:8000/docs
+pytest -v                                               # окрема тестова БД створюється сама
+```
+
+**У контейнері** (застосунок + БД): `docker compose --profile app up --build`.
+
+**Production:** задайте `ENVIRONMENT=prod` і секрети через змінні середовища або `.env.prod`
+(зразок — `.env.prod.example`); застосунок відмовиться стартувати з небезпечною конфігурацією.
+Запускайте за reverse-proxy з TLS і вкажіть `TRUSTED_PROXY_COUNT`.
+
+## 6. Готовність до поділу на мікросервіси (семестр 8)
+
+**Запропоновані межі сервісів** (кожен — власна БД, власні міграції):
+
+| Сервіс | Відповідальність | Вже готові шматки |
+|--------|------------------|-------------------|
+| Identity | користувачі, паролі, OAuth, сесії, ролі | `AuthService`, `OAuthService`, `UserService`, `refresh_tokens` |
+| Catalog | курси, уроки, видимість | `CourseService`, `LessonService`, `core/permissions.py` |
+| Enrollment | записи на курси, прогрес, тести | `EnrollmentService`, моделі `Progress`, `Quiz*` |
+| Media | завантаження й віддача файлів | `FileStorage`, `/lessons/{id}/material` |
+| Notifications | сповіщення, метадані відео | `app/tasks/*`, клієнт oEmbed |
+
+**Що замінити при розділенні:**
+
+| Зараз (моноліт) | Далі (мікросервіси) |
+|-----------------|---------------------|
+| одна БД, зовнішні ключі між доменами | БД на сервіс; посилання за `id` без FK, узгодженість через події |
+| HS256 JWT з одним секретом | RS256/EdDSA: Identity підписує, інші перевіряють за JWKS (без спільного секрета) |
+| перевірка сесії в БД на кожен запит | короткі токени + перевірка підпису; відкликання — через подію/кеш |
+| `rate_limiter` та TTL-кеш у пам'яті | Redis (інтерфейс `hit()` / `get()`/`set()` не змінюється) |
+| `BackgroundTasks` | черга повідомлень (Redis Streams, RabbitMQ) + воркери; задачі вже ізольовані в `app/tasks` |
+| `FileStorage` на диску | S3/MinIO (клас — єдина точка доступу) |
+| виклики сервісів між собою в процесі | HTTP/gRPC-клієнти та події (`course.published`, `enrollment.created`) |
+| один Swagger | API Gateway (маршрутизація, TLS, загальний rate limit, агрегація OpenAPI) |
+
+Готові «заготовки» цього: шари `router → service → repository`; сервіси залежать від
+інтерфейсів репозиторіїв, а не від HTTP; політики доступу — чисті функції; помилки доменні
+(`AppError`), не HTTP; конфіг через змінні середовища; `Dockerfile` без root; `/health` для
+readiness-проб; єдиний формат помилок RFC 7807, який легко зберегти між сервісами.
